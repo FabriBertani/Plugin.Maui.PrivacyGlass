@@ -27,7 +27,7 @@ public partial class MainPage : ContentPage
 	{
 		MainThread.BeginInvokeOnMainThread(() =>
 		{
-			_privacyGlass.TogglePrivacyGlass();
+			_privacyGlass.SetProtected(!_privacyGlass.IsProtected);
 		});
 	}
 

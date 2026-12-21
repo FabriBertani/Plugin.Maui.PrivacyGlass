@@ -105,7 +105,7 @@
                 <Grid>
                     <privacyglass:PrivacyGlassView
                         IsProtected="True"
-                        KeepScreenOn="True">
+                        ExcludeFromGlobalToggle="True">
                         <Label
                             HorizontalOptions="Center"
                             HorizontalTextAlignment="Center"
