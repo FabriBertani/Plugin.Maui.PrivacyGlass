@@ -1,126 +1,276 @@
-using Plugin.Maui.PrivacyGlass.Effects;
+using Plugin.Maui.PrivacyGlass.Handlers;
 
 namespace Plugin.Maui.PrivacyGlass.Controls;
 
+/// <summary>
+/// Hosts content and obscures it while <see cref="IsProtected"/> is <see langword="true"/>.
+/// </summary>
 public partial class PrivacyGlassView : ContentView, IPrivacyGlass
 {
-	private readonly BlurEffect _blurEffect = new();
-
-#if IOS || MACCATALYST || WINDOWS
 	private readonly PrivacyGlassSpecificGrid _container;
+	private readonly ContentView _overlay;
+	private readonly BoxView _fallbackCover;
+	private readonly ContentView _content;
+	private bool _reparentingContent;
+	private bool _protectionApplied;
 
-	private readonly ContentView _iOSProtectionView;
-
-	private readonly ContentPresenter _content;
-#endif
-
-	private static readonly List<PrivacyGlassView> _instances = [];
-
+	/// <summary>
+	/// Identifies the <see cref="IsProtected"/> bindable property.
+	/// </summary>
 	public static readonly BindableProperty IsProtectedProperty = BindableProperty.Create(
 		nameof(IsProtected),
 		typeof(bool),
 		typeof(PrivacyGlassView),
-		false,
+		true,
 		propertyChanged: OnIsProtectedChanged
 	);
+
+	/// <summary>
+	/// Gets or sets whether the hosted content is obscured.
+	/// </summary>
+	/// <remarks>
+	/// The default value is <see langword="true"/> so content stays covered until the caller opts in.
+	/// </remarks>
 	public bool IsProtected
 	{
 		get => (bool)GetValue(IsProtectedProperty);
 		set => SetValue(IsProtectedProperty, value);
 	}
 
+	/// <summary>
+	/// Identifies the <see cref="ExcludeFromGlobalToggle"/> bindable property.
+	/// </summary>
+	public static readonly BindableProperty ExcludeFromGlobalToggleProperty = BindableProperty.Create(
+		nameof(ExcludeFromGlobalToggle),
+		typeof(bool),
+		typeof(PrivacyGlassView),
+		false
+	);
+
+	/// <summary>
+	/// Gets or sets whether this view is ignored by <see cref="IPrivacyGlass.SetProtected"/>.
+	/// </summary>
+	public bool ExcludeFromGlobalToggle
+	{
+		get => (bool)GetValue(ExcludeFromGlobalToggleProperty);
+		set => SetValue(ExcludeFromGlobalToggleProperty, value);
+	}
+
+	/// <summary>
+	/// Identifies the obsolete <see cref="KeepScreenOn"/> bindable property.
+	/// </summary>
 	public static readonly BindableProperty KeepScreenOnProperty = BindableProperty.Create(
-		nameof(KeepScreenOn),
+		"KeepScreenOn",
 		typeof(bool),
 		typeof(PrivacyGlassView),
 		false,
-		propertyChanged: OnIsProtectedChanged
-	);
+		propertyChanged: OnKeepScreenOnChanged);
+
+	/// <summary>
+	/// Obsolete alias for <see cref="ExcludeFromGlobalToggle"/>.
+	/// </summary>
+	[Obsolete("Use ExcludeFromGlobalToggle. KeepScreenOn does not keep the device screen awake.")]
 	public bool KeepScreenOn
 	{
-		get => (bool)GetValue(KeepScreenOnProperty);
-		set => SetValue(KeepScreenOnProperty, value);
+		get => ExcludeFromGlobalToggle;
+		set => ExcludeFromGlobalToggle = value;
 	}
 
+	bool IPrivacyGlass.IsProtected => PrivacyGlass.Default.IsProtected;
+
+	internal View Overlay => _overlay;
+
+	internal bool ProtectionApplied => _protectionApplied;
+
+	/// <summary>
+	/// Initializes a new instance of the <see cref="PrivacyGlassView"/> class.
+	/// </summary>
 	public PrivacyGlassView()
 	{
-		_instances.Add(this);
-
-#if IOS || MACCATALYST || WINDOWS
-		_container = new()
+		_container = new PrivacyGlassSpecificGrid
 		{
-			RowDefinitions =
-			{
-				new RowDefinition(),
-			}
+			IsClippedToBounds = true
 		};
 
-		_content = new()
+		_content = new ContentView
 		{
 			ZIndex = 1
 		};
 
-		_iOSProtectionView = new()
+		_overlay = new ContentView
 		{
-			ZIndex = 2
+			ZIndex = 2,
+			InputTransparent = false,
+			IsVisible = false
 		};
-#endif
+
+		_fallbackCover = new BoxView
+		{
+			ZIndex = 3,
+			Color = Colors.Black,
+			InputTransparent = false,
+			IsVisible = false
+		};
+
+		_container.Add(_content);
+		_container.Add(_overlay);
+		_container.Add(_fallbackCover);
+
+		Loaded += OnLoaded;
+		Unloaded += OnUnloaded;
+		HandlerChanged += OnHandlerChanged;
+		HandlerChanging += OnHandlerChanging;
+		_overlay.HandlerChanged += OnOverlayHandlerChanged;
+
+		ApplyProtectionState();
 	}
 
+	/// <inheritdoc />
 	protected override void OnChildAdded(Element child)
 	{
 		if (child is PrivacyGlassSpecificGrid)
+		{
+			base.OnChildAdded(child);
+			return;
+		}
+
+		if (child is not View view)
 			return;
 
-#if IOS || MACCATALYST || WINDOWS
-        _container.Add(_content, 0, 0);
+		_reparentingContent = true;
 
-		_container.Add(_iOSProtectionView, 0, 0);
+		try
+		{
+			// The incoming view is already parented to this ContentView. Detach it
+			// before hosting it in the internal presenter, otherwise MAUI drops it.
+			if (ReferenceEquals(base.Content, view))
+				base.Content = null;
 
-		_content.Content = (View)child;
+			_content.Content = view;
 
-		Content = _container;
-#else
-        base.OnChildAdded(child);
-#endif
+			if (!ReferenceEquals(base.Content, _container))
+				base.Content = _container;
+		}
+		finally
+		{
+			_reparentingContent = false;
+		}
 	}
 
-	public void TogglePrivacyGlass()
+	/// <inheritdoc />
+	protected override void OnChildRemoved(Element child, int oldLogicalIndex)
 	{
-		foreach(var instance in _instances)
-		{
-			if (!instance.KeepScreenOn)
-				instance.IsProtected = !instance.IsProtected;
-        }
-    }
+		if (_reparentingContent)
+			return;
 
-    private static void OnIsProtectedChanged(BindableObject bindable, object oldValue, object newValue)
-	{
-		var privacyView = (PrivacyGlassView)bindable;
+		// The hosted view is detached from this ContentView during reparenting.
+		// Clearing presenter content here would drop the labels after inflation.
+		if (child is PrivacyGlassSpecificGrid)
+			_content.Content = null;
 
-		privacyView.SetProtection();
+		base.OnChildRemoved(child, oldLogicalIndex);
 	}
 
-	private void SetProtection()
+	void IPrivacyGlass.SetProtected(bool isProtected) => PrivacyGlass.Default.SetProtected(isProtected);
+
+	/// <summary>
+	/// Forwards to the application-wide <see cref="IPrivacyGlass.TogglePrivacyGlass"/> implementation.
+	/// </summary>
+	[Obsolete("Use IPrivacyGlass.SetProtected(bool). This member forwards to the application-wide service.")]
+	public void TogglePrivacyGlass() => PrivacyGlass.Default.TogglePrivacyGlass();
+
+	internal void SetProtectionApplied(bool applied)
 	{
-		MainThread.BeginInvokeOnMainThread(() =>
+		_protectionApplied = applied;
+
+		UpdateFallbackCover();
+	}
+
+	private static void OnIsProtectedChanged(BindableObject bindable, object oldValue, object newValue)
+	{
+		((PrivacyGlassView)bindable).ApplyProtectionState();
+	}
+
+	private static void OnKeepScreenOnChanged(BindableObject bindable, object oldValue, object newValue)
+	{
+		((PrivacyGlassView)bindable).ExcludeFromGlobalToggle = (bool)newValue;
+	}
+
+	private void OnLoaded(object? sender, EventArgs e) => RegisterIfPossible();
+
+	private void OnUnloaded(object? sender, EventArgs e) => UnregisterIfPossible();
+
+	private void OnHandlerChanged(object? sender, EventArgs e)
+	{
+		if (Handler is null)
+			UnregisterIfPossible();
+		else
+			RegisterIfPossible();
+
+		ApplyProtectionState();
+	}
+
+	private void OnHandlerChanging(object? sender, HandlerChangingEventArgs e)
+	{
+		if (e.NewHandler is null)
+			UnregisterIfPossible();
+	}
+
+	private void OnOverlayHandlerChanged(object? sender, EventArgs e) => ApplyProtectionState();
+
+	private void RegisterIfPossible()
+	{
+		if (PrivacyGlass.IsInitialized)
+			PrivacyGlass.Registry.Register(this);
+	}
+
+	private void UnregisterIfPossible()
+	{
+		if (PrivacyGlass.IsInitialized)
+			PrivacyGlass.Registry.Unregister(this);
+	}
+
+	private void ApplyProtectionState()
+	{
+		void Apply()
 		{
-			if (IsProtected)
+			UpdateAccessibility();
+			UpdateOverlayInteraction();
+
+			if (Handler is PrivacyGlassViewHandler handler)
 			{
-#if IOS || MACCATALYST || WINDOWS
-                _iOSProtectionView.Effects.Add(_blurEffect);
-#else
-				this.Effects.Add(_blurEffect);
-#endif
+				handler.UpdateProtection();
 			}
 			else
 			{
-#if IOS || MACCATALYST || WINDOWS
-                _iOSProtectionView.Effects.Remove(_blurEffect);
-#else
-				this.Effects.Remove(_blurEffect);
-#endif
+				SetProtectionApplied(false);
 			}
-		});
+
+			UpdateFallbackCover();
+		}
+
+		if (MainThread.IsMainThread)
+			Apply();
+		else
+			MainThread.BeginInvokeOnMainThread(Apply);
+	}
+
+	private void UpdateAccessibility()
+	{
+		AutomationProperties.SetExcludedWithChildren(_content, IsProtected);
+		SemanticProperties.SetDescription(this, IsProtected ? "Protected content" : null);
+		SemanticProperties.SetHint(this, IsProtected ? "Content is hidden" : null);
+	}
+
+	private void UpdateOverlayInteraction()
+	{
+		_overlay.IsVisible = IsProtected;
+		_overlay.InputTransparent = !IsProtected;
+		_fallbackCover.InputTransparent = !IsProtected;
+	}
+
+	private void UpdateFallbackCover()
+	{
+		_fallbackCover.IsVisible = IsProtected && !_protectionApplied;
 	}
 }
