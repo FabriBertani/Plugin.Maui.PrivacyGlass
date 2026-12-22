@@ -3,24 +3,36 @@
 # Plugin.Maui.PrivacyGlass
 [![NuGet](https://img.shields.io/nuget/v/Plugin.Maui.PrivacyGlass.svg?label=NuGet)](https://www.nuget.org/packages/Plugin.Maui.PrivacyGlass) [![NuGet Downloads](https://img.shields.io/nuget/dt/Plugin.Maui.PrivacyGlass)](https://www.nuget.org/packages/Plugin.Maui.PrivacyGlass/#versions-body-tab) [![Buy Me a Coffee](https://img.shields.io/badge/support-buy%20me%20a%20coffee-FFDD00)](https://buymeacoffee.com/fabribertani)
 
-`Plugin.Maui.PrivacyGlass` is a lightweight, cross-platform plugin for .NET MAUI that helps you hide sensitive information with a native blur overlay.
+`Plugin.Maui.PrivacyGlass` is a lightweight, cross-platform plugin for .NET MAUI that obscures wrapped content with a native blur overlay.
 
-Whether you're building banking apps, authentication flows, or secure dashboards, `PrivacyGlass` gives you a simple way to blur UI elements until the user is authenticated or opts in.
+Use it when you want to hide values on screen until the user authenticates or opts in. The overlay is a visual control: it does not block screenshots, screen recording, or operating-system app-switcher snapshots.
 
 ## Platforms Supported
 | Platform           |    Version    |
 |--------------------|:-------------:|
 | .NET MAUI Android  |   API 31+     |
 | .NET MAUI iOS      |   iOS 15+     |
-| Mac Catalyst       |   15.0+       |
+| Mac Catalyst       |   17.0+       |
 | Windows            | 10.0.17763+   |
+
+## Version 2.0.0
+
+### What's new?
+- Added .NET MAUI 10 and 11 support to all platforms.
+- Dropped .NET MAUI 9 targets. .NET 9 apps should remain on the latest package release that includes .NET 9 assets.
+- Updated sample projects.
+- Added a GitHub Actions workflow for NuGet publishing to improve transparency and traceability.
+
+See the [full changelog for v2.0.0 here](https://github.com/FabriBertani/Plugin.Maui.PrivacyGlass/releases/tag/v2.0.0).
 
 ## Installation
 `Plugin.Maui.PrivacyGlass` is available via NuGet. Get the latest package and install it in your solution:
 
-    Install-Package Plugin.Maui.PrivacyGlass
+```bash
+dotnet add package Plugin.Maui.PrivacyGlass --version 2.0.0
+```
 
-Initialize the plugin in your `MauiProgram` class:
+Initialize the plugin in your `MauiProgram` class. `UsePrivacyGlass()` registers the `PrivacyGlassView` handler and `IPrivacyGlass`:
 
 ```csharp
 using Plugin.Maui.PrivacyGlass;
@@ -41,6 +53,14 @@ public static MauiApp CreateMauiApp()
     return builder.Build();
 }
 ```
+
+## Migrating from 1.0.0
+
+- Call `UsePrivacyGlass()` before using `PrivacyGlassView` or `IPrivacyGlass`. Missing initialization now fails closed.
+- `IsProtected` defaults to `true`.
+- Prefer `IPrivacyGlass.SetProtected(bool)` over `TogglePrivacyGlass()`.
+- Prefer `ExcludeFromGlobalToggle` over `KeepScreenOn`.
+- `TogglePrivacyGlass()` and `KeepScreenOn` remain available as obsolete aliases.
 
 ## Using Plugin.Maui.PrivacyGlass
 
@@ -77,7 +97,7 @@ Wrap the content you want to protect inside a `PrivacyGlassView`:
     </VerticalStackLayout>
 </privacyglass:PrivacyGlassView>
 ```
-> **Note**: `PrivacyGlassView` protection is **not** enabled by default.
+> **Note**: `PrivacyGlassView` protection **is enabled by default** in version 2.0. Set `IsProtected="False"` to show the content.
 
 You can use the `IsProtected` property to toggle protection on or off:
 
@@ -87,7 +107,7 @@ You can use the `IsProtected` property to toggle protection on or off:
 | ![content not protected](Assets/image.png) | ![content protected](Assets/image-1.png) |
 
 ---
-If you have multiple instances of the `PrivacyGlassView` on your page and want to toggle all at once, you can inject the `IPrivacyGlass` interface into your view and call the `TogglePrivacyGlass` method to toggle protection on or off.
+If you have multiple instances of the `PrivacyGlassView` on your page and want to protect or reveal all at once, inject `IPrivacyGlass` and call `SetProtected`:
 
 ```csharp
 private readonly IPrivacyGlass _privacyGlass;
@@ -101,10 +121,7 @@ public MainPage(IPrivacyGlass privacyGlass)
 
 private void ShowHideAll_Clicked(object? sender, EventArgs e)
 {
-    MainThread.BeginInvokeOnMainThread(() =>
-    {
-        _privacyGlass.TogglePrivacyGlass();
-    });
+    _privacyGlass.SetProtected(!_privacyGlass.IsProtected);
 }
 ```
 | Multiple unprotected content | Multiple content protected |
@@ -112,7 +129,7 @@ private void ShowHideAll_Clicked(object? sender, EventArgs e)
 | ![multiple content not protected](Assets/image-2.png) | ![multiple content protected](Assets/image-3.png) |
 
 ---
-Imagine you want to protect something behind a paywall or keep content secret until a user action. You can also add `KeepScreenOn="True"` to the `PrivacyGlassView` to prevent it from being affected by calls to the `TogglePrivacyGlass` method from `IPrivacyGlass`:
+Imagine you want to protect something behind a paywall or keep content secret until a user action. Set `ExcludeFromGlobalToggle="True"` so `IPrivacyGlass.SetProtected` does not change that view:
 
 ```xml
 <Border
@@ -123,7 +140,7 @@ Imagine you want to protect something behind a paywall or keep content secret un
     <Grid>
         <privacyglass:PrivacyGlassView
             IsProtected="True"
-            KeepScreenOn="True">
+            ExcludeFromGlobalToggle="True">
             <!-- Super secret content here... -->
         </privacyglass:PrivacyGlassView>
         <Label
@@ -136,11 +153,13 @@ Imagine you want to protect something behind a paywall or keep content secret un
 ```
 ![super secret protected content](Assets/image-4.png)
 
+
+
 ## Sample
-Take a look at the [PrivacyGlassSample](https://github.com/FabriBertani/Plugin.Maui.PrivacyGlass/tree/main/samples/PrivacyGlassSample) for a detailed implementation of this plugin.
+Refer to the [PrivacyGlassSample](https://github.com/FabriBertani/Plugin.Maui.PrivacyGlass/tree/main/samples/PrivacyGlassSample) for a detailed implementation of this plugin, which will give you a complete understanding of its usage.
 
 ## Contributions
-Feel free to open an [Issue](https://github.com/FabriBertani/Plugin.Maui.PrivacyGlass/issues) if you find any bugs or want to submit a PR.
+Feel free to open an [Issue](https://github.com/FabriBertani/Plugin.Maui.PrivacyGlass/issues) if you encounter any bugs or submit a PR to contribute improvements or fixes. Your contributions are greatly appreciated.
 
 ## License
 Plugin.Maui.PrivacyGlass is licensed under the [MIT](https://github.com/FabriBertani/Plugin.Maui.PrivacyGlass/blob/main/LICENSE) license.
